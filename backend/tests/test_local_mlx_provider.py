@@ -72,3 +72,25 @@ def test_feedback_cannot_introduce_business_numbers() -> None:
     )
     with pytest.raises(ValueError, match="unsupported numbers"):
         validate_no_new_numbers(feedback, {"transcript": "存在风险", "target_duration_seconds": 60})
+
+
+def test_feedback_allows_new_practice_constraint_numbers() -> None:
+    feedback = FeedbackPayload(
+        summary="完成了观点表达。",
+        completion={},
+        strengths=[FeedbackItem(title="观点明确", detail="开头给出了观点。")],
+        improvements=[
+            FeedbackItem(
+                title="压缩开场",
+                detail="开场还可以更简洁。",
+                action="下一遍用30秒说清楚，控制在1-2句。",
+                evidence=Evidence(start_seconds=0, quote="表达观点"),
+            )
+        ],
+        next_practice="用30秒完成练习，重复2遍。",
+        dimensions=[],
+    )
+    validate_no_new_numbers(
+        feedback,
+        {"transcript": "表达观点", "target_duration_seconds": 60},
+    )

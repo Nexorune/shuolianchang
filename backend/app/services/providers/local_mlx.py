@@ -18,6 +18,9 @@ from app.services.providers.base import AnalysisProvider, ProviderError, Provide
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "feedback_v1.md"
 FILLER_WORDS = ("嗯", "呃", "额", "那个", "然后", "就是")
 NUMBER_PATTERN = re.compile(r"\d+(?:\.\d+)?")
+PRACTICE_CONSTRAINT_SUFFIX = re.compile(
+    r"^\s*(?:[-–—~～至到]\s*\d+(?:\.\d+)?\s*)?(?:秒|分钟|遍|次|句|条|点|部分|段)"
+)
 
 
 def extract_json_object(raw: str) -> dict[str, Any]:
@@ -63,22 +66,31 @@ def validate_feedback_evidence(feedback: FeedbackPayload, transcript: list[Trans
 
 def validate_no_new_numbers(feedback: FeedbackPayload, source_payload: dict[str, Any]) -> None:
     allowed = set(NUMBER_PATTERN.findall(json.dumps(source_payload, ensure_ascii=False)))
-    text_fields = [feedback.summary, feedback.next_practice]
+    strict_text_fields = [feedback.summary]
+    instruction_text_fields = [feedback.next_practice]
     for item in [*feedback.strengths, *feedback.improvements]:
-        text_fields.extend([item.title, item.detail, item.action or ""])
+        strict_text_fields.extend([item.title, item.detail])
+        instruction_text_fields.append(item.action or "")
     for item in feedback.dimensions:
-        text_fields.append(item.note)
+        strict_text_fields.append(item.note)
     for value in feedback.completion.values():
         if isinstance(value, str):
-            text_fields.append(value)
+            strict_text_fields.append(value)
         elif isinstance(value, list):
-            text_fields.extend(str(item) for item in value)
+            strict_text_fields.extend(str(item) for item in value)
     invented = {
-        number
-        for text in text_fields
-        for number in NUMBER_PATTERN.findall(text)
-        if number not in allowed
+        match.group()
+        for text in strict_text_fields
+        for match in NUMBER_PATTERN.finditer(text)
+        if match.group() not in allowed
     }
+    for text in instruction_text_fields:
+        for match in NUMBER_PATTERN.finditer(text):
+            if match.group() in allowed:
+                continue
+            if PRACTICE_CONSTRAINT_SUFFIX.match(text[match.end() :]):
+                continue
+            invented.add(match.group())
     if invented:
         raise ValueError(f"feedback introduced unsupported numbers: {sorted(invented)}")
 
