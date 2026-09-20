@@ -138,6 +138,29 @@ input:focus, select:focus { border-color: var(--green); box-shadow: 0 0 0 3px rg
 .state-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--green-soft); color: var(--green); font-family: Georgia, serif; font-size: 32px; }
 .boundary-note { display: grid; text-align: left; gap: 5px; max-width: 560px; margin-top: 16px; background: #fff9e8; border: 1px solid #ead9a2; color: #63582f; }
 
+.result-shell { padding: 30px 0 72px; }
+.result-heading { max-width: 760px; margin-bottom: 28px; }
+.result-heading h1 { font-family: Georgia, "Songti SC", serif; font-size: clamp(38px, 6vw, 64px); font-weight: 500; margin: 14px 0; }
+.result-heading p { color: var(--muted); line-height: 1.8; font-size: 17px; }
+.result-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.result-card { padding: clamp(24px, 4vw, 38px); }
+.result-card h2, .next-card h2 { margin: 0 0 22px; font-family: Georgia, "Songti SC", serif; font-size: 28px; font-weight: 500; }
+.feedback-item { padding: 18px 0; border-top: 1px solid #e6e1d5; }
+.feedback-item:first-of-type { border-top: 0; padding-top: 0; }
+.feedback-item p { color: var(--muted); line-height: 1.7; }
+.feedback-item blockquote { margin: 12px 0; padding: 11px 14px; border-left: 3px solid var(--yellow); background: #faf7ef; color: #48534c; }
+.action-note { background: var(--green-soft); color: var(--green-dark); border-radius: 12px; padding: 12px 14px; line-height: 1.6; }
+.next-card { margin-top: 22px; padding: clamp(24px, 4vw, 38px); }
+.next-card h2 { margin: 12px 0 20px; }
+.dimension-row { display: flex; gap: 9px; flex-wrap: wrap; }
+.dimension-row span { border: 1px solid #b8c7bd; background: #f7faf7; color: var(--green); padding: 7px 11px; border-radius: 999px; font-size: 13px; }
+.transcript-card { margin: 22px 0; padding: 18px 22px; border: 1px solid var(--line); border-radius: 16px; background: rgba(255,255,255,.5); }
+.transcript-card summary { cursor: pointer; font-weight: 750; color: var(--green); }
+.transcript-card p { display: grid; grid-template-columns: 55px 1fr auto; gap: 12px; align-items: start; margin: 15px 0 0; line-height: 1.6; }
+.transcript-card time, .transcript-card small, .model-note { color: var(--muted); font-size: 12px; }
+.model-note { overflow-wrap: anywhere; }
+.result-shell > .secondary-button { margin-top: 8px; }
+
 .modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 18px; background: rgba(16,25,20,.64); backdrop-filter: blur(9px); }
 .modal-card { width: min(520px, 100%); background: #fffdf8; border-radius: 26px; padding: clamp(24px, 5vw, 38px); box-shadow: 0 35px 100px rgba(0,0,0,.28); }
 .modal-card h2 { font-family: Georgia, "Songti SC", serif; font-size: 32px; line-height: 1.2; font-weight: 500; margin: 12px 0; }
@@ -149,7 +172,7 @@ input:focus, select:focus { border-color: var(--green); box-shadow: 0 0 0 3px rg
 .footer { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-block: 20px 8px; color: var(--muted); font-size: 11px; }
 
 @media (max-width: 800px) {
-  .hero-grid, .stage-layout { grid-template-columns: 1fr; }
+  .hero-grid, .stage-layout, .result-grid { grid-template-columns: 1fr; }
   .hero-copy { padding-bottom: 0; }
   .hero-copy h1 { font-size: clamp(47px, 14vw, 68px); }
   .progress-step { font-size: 0; }

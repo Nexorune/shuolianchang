@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 
-import { AnalysisJob, ApiError, Assist, Practice, Recording, apiFetch } from "@/lib/api";
+import { AnalysisJob, ApiError, Assist, Feedback, Practice, Recording, apiFetch } from "@/lib/api";
 import {
   RecordingManifest,
   clearSession,
@@ -53,6 +53,7 @@ export default function Home() {
   const [manifest, setManifest] = useState<RecordingManifest | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -281,10 +282,13 @@ export default function Home() {
   }
 
   async function pollJob(jobId: string) {
-    for (let attempt = 0; attempt < 60; attempt += 1) {
+    for (let attempt = 0; attempt < 900; attempt += 1) {
       const job = await apiFetch<AnalysisJob>(`/analysis-jobs/${jobId}`);
       if (job.status === "completed") {
-        setStatusMessage("分析完成。结果页将在接入真实 Provider 后展示。 ");
+        if (!job.feedback_id) throw new ApiError("FEEDBACK_MISSING", "分析完成但反馈结果不存在。", 500);
+        const result = await apiFetch<Feedback>(`/feedback/${job.feedback_id}`);
+        setFeedback(result);
+        setStatusMessage("分析完成，以下反馈由本机模型生成。 ");
         setPhase("done");
         return;
       }
@@ -297,7 +301,7 @@ export default function Home() {
       setStatusMessage(job.status === "queued" ? "分析任务排队中…" : "正在转写和分析…");
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    setError("分析时间超过预期，任务仍已保存，可以稍后查看。 ");
+    setError("分析时间超过 15 分钟，任务仍已保存。请确认模型下载和本地服务状态。 ");
     setPhase("done");
   }
 
@@ -417,13 +421,27 @@ export default function Home() {
       {phase === "review" && blob && manifest && (
         <section className="shell stage-layout review-layout">
           <div className="panel task-card"><span className="eyebrow">录音已保存在本机</span><h1>先听一遍，再决定是否提交</h1><p className="muted">时长 {formatTime(manifest.durationSeconds)} · {manifest.retainAudio ? "分析后保留原音频" : "分析后删除原音频"}</p>{audioUrl && <audio className="audio-player" controls src={audioUrl} />}{statusMessage && <div className="info-box">{statusMessage}</div>}</div>
-          <div className="panel device-card"><span className="eyebrow">下一步</span><h2>生成转写与反馈</h2><p className="muted">当前尚未接入真实分析 Provider。录音可以安全提交，系统会明确告知未配置，不会展示模拟结果。</p>{error && <div className="error-box" role="alert">{error}</div>}<button className="primary-button" onClick={submitRecording}>提交真实分析 <span>→</span></button><button className="text-button danger" onClick={discardLocalRecording}>删除这段本机录音</button></div>
+          <div className="panel device-card"><span className="eyebrow">下一步</span><h2>生成转写与反馈</h2><p className="muted">录音会在这台电脑上由本地模型处理。首次运行如尚未下载模型，可能需要数分钟；不会发送到云端。</p>{error && <div className="error-box" role="alert">{error}</div>}<button className="primary-button" onClick={submitRecording}>提交本地分析 <span>→</span></button><button className="text-button danger" onClick={discardLocalRecording}>删除这段本机录音</button></div>
         </section>
       )}
 
       {phase === "processing" && <section className="shell centered-state"><div className="spinner" /><h1>正在处理这次练习</h1><p>{statusMessage}</p><small>请保持页面开启；任务状态已经持久化。</small></section>}
 
-      {phase === "done" && <section className="shell centered-state"><span className="state-icon">i</span><h1>{error ? "录音已提交，真实分析待接入" : "处理完成"}</h1><p>{error || statusMessage}</p>{error && <div className="boundary-note"><strong>为什么没有反馈？</strong><span>我们不会用模板数据冒充你的真实转写和建议。接入真实 Provider 并完成冒烟测试后，这里才会展示结果。</span></div>}<button className="secondary-button" onClick={() => { setError(""); setStatusMessage(""); setPractice(null); setPhase("create"); }}>再创建一次练习</button></section>}
+      {phase === "done" && feedback && !error && (
+        <section className="shell result-shell">
+          <div className="result-heading"><span className="eyebrow">本地模型反馈</span><h1>这一遍，已经说清了什么？</h1><p>{feedback.content.summary}</p></div>
+          <div className="result-grid">
+            <article className="panel result-card"><h2>做得好的地方</h2>{feedback.content.strengths.map((item) => <div className="feedback-item" key={item.title}><strong>{item.title}</strong><p>{item.detail}</p>{item.evidence?.quote && <blockquote>“{item.evidence.quote}”</blockquote>}</div>)}</article>
+            <article className="panel result-card"><h2>下一遍优先改进</h2>{feedback.content.improvements.map((item) => <div className="feedback-item" key={item.title}><strong>{item.title}</strong><p>{item.detail}</p>{item.evidence?.quote && <blockquote>“{item.evidence.quote}”</blockquote>}{item.action && <div className="action-note">行动：{item.action}</div>}</div>)}</article>
+          </div>
+          <article className="panel next-card"><span className="eyebrow">下一轮任务</span><h2>{feedback.content.next_practice}</h2><div className="dimension-row">{feedback.content.dimensions.map((item) => <span key={item.dimension}>{item.dimension} {item.level ? `${item.level}/5` : "待观察"}</span>)}</div></article>
+          <details className="transcript-card"><summary>查看带时间戳转写</summary>{feedback.transcript.map((segment) => <p key={`${segment.start_seconds}-${segment.text}`}><time>{formatTime(segment.start_seconds)}</time><span>{segment.text}</span>{segment.confidence !== null && segment.confidence < 0.6 && <small>低置信度</small>}</p>)}</details>
+          <p className="model-note">仅在本机处理 · {feedback.model}</p>
+          <button className="secondary-button" onClick={() => { setError(""); setStatusMessage(""); setFeedback(null); setPractice(null); setPhase("create"); }}>再练一次</button>
+        </section>
+      )}
+
+      {phase === "done" && (!feedback || error) && <section className="shell centered-state"><span className="state-icon">i</span><h1>本地分析未完成</h1><p>{error || statusMessage}</p><div className="boundary-note"><strong>没有生成模拟反馈</strong><span>请根据上方错误检查本地模型与服务；录音和任务状态已按你的保留策略处理。</span></div><button className="secondary-button" onClick={() => { setError(""); setStatusMessage(""); setFeedback(null); setPractice(null); setPhase("create"); }}>再创建一次练习</button></section>}
 
       <footer className="shell footer"><span>阶段 2 · 本地核心闭环</span><span>录音和数据由你控制</span></footer>
     </main>

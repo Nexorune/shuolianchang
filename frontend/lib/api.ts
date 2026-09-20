@@ -38,6 +38,41 @@ export type AnalysisJob = {
   feedback_id: string | null;
 };
 
+export type FeedbackItem = {
+  title: string;
+  detail: string;
+  action: string | null;
+  evidence: { start_seconds: number | null; quote: string } | null;
+};
+
+export type Feedback = {
+  id: string;
+  analysis_job_id: string;
+  transcript: Array<{
+    start_seconds: number;
+    end_seconds: number;
+    text: string;
+    confidence: number | null;
+  }>;
+  content: {
+    summary: string;
+    completion: Record<string, unknown>;
+    strengths: FeedbackItem[];
+    improvements: FeedbackItem[];
+    next_practice: string;
+    dimensions: Array<{
+      dimension: string;
+      level: number | null;
+      confidence: number;
+      note: string;
+    }>;
+  };
+  provider: string;
+  model: string;
+  prompt_version: string;
+  created_at: string;
+};
+
 type ErrorPayload = { error?: { code?: string; message?: string } };
 
 export class ApiError extends Error {
