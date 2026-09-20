@@ -93,7 +93,7 @@ def test_upload_rejects_mismatched_file_type(
     assert response.json()["error"]["code"] == "AUDIO_TYPE_MISMATCH"
 
 
-def test_provider_unavailable_is_honest_and_non_retained_audio_is_purged(
+def test_failed_analysis_purges_non_retained_audio_and_allows_reupload(
     client: TestClient,
     headers: dict[str, str],
     practice_payload: dict[str, object],
@@ -125,6 +125,19 @@ def test_provider_unavailable_is_honest_and_non_retained_audio_is_purged(
     assert "真实" in job["error_message"]
     recordings_dir = get_settings().data_dir / "recordings"
     assert list(recordings_dir.iterdir()) == []
+
+    retry = client.post(
+        f"/api/v1/practices/{practice['id']}/recordings",
+        headers=headers,
+        files={"file": ("recording.webm", webm_bytes, "audio/webm")},
+        data={
+            "duration_seconds": "12",
+            "retain_audio": "false",
+            "metrics_json": '{"volumeFrames":[0.1,0.2]}',
+        },
+    )
+    assert retry.status_code == 201
+    assert retry.json()["id"] != recording["id"]
 
 
 def test_delete_requires_confirmation_and_removes_audio(

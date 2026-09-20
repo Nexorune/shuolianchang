@@ -142,7 +142,16 @@ async def upload_recording(
 ) -> Recording:
     practice = owned_practice(session, practice_id, owner_id)
     if practice.status == "recording_uploaded":
-        raise AppError("RECORDING_ALREADY_UPLOADED", "本次练习已上传录音。", 409)
+        available_recording_id = session.scalar(
+            select(Recording.id)
+            .where(
+                Recording.practice_id == practice.id,
+                Recording.relative_path.is_not(None),
+            )
+            .limit(1)
+        )
+        if available_recording_id:
+            raise AppError("RECORDING_ALREADY_UPLOADED", "本次练习已上传录音。", 409)
     metrics = parse_metrics(metrics_json)
     filename, mime_type, size_bytes = await save_upload(
         file,

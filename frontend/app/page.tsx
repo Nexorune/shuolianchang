@@ -51,6 +51,7 @@ export default function Home() {
   const [blob, setBlob] = useState<Blob | null>(null);
   const [audioUrl, setAudioUrl] = useState("");
   const [manifest, setManifest] = useState<RecordingManifest | null>(null);
+  const [recordingId, setRecordingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -76,6 +77,7 @@ export default function Home() {
         if (!pending) return;
         const recovered = await rebuildBlob(pending.sessionId, pending.mimeType);
         setManifest(pending);
+        setRecordingId(pending.recordingId ?? null);
         setBlob(recovered);
         setAudioUrl(URL.createObjectURL(recovered));
         setRetention(pending.retainAudio ? "keep" : "delete");
@@ -164,6 +166,7 @@ export default function Home() {
     if (!practice || !retention) return;
     setError("");
     setAssist(null);
+    setRecordingId(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mimeType = chooseMimeType();
@@ -261,19 +264,26 @@ export default function Home() {
     setStatusMessage("正在安全上传录音…");
     setPhase("processing");
     try {
-      const form = new FormData();
-      const extension = manifest.mimeType.includes("mp4") ? "m4a" : manifest.mimeType.includes("ogg") ? "ogg" : "webm";
-      form.append("file", blob, `recording.${extension}`);
-      form.append("duration_seconds", String(Math.max(1, manifest.durationSeconds)));
-      form.append("retain_audio", String(manifest.retainAudio));
-      form.append("metrics_json", JSON.stringify({ volumeFrames: manifest.volumeFrames }));
-      const recording = await apiFetch<Recording>(`/practices/${manifest.practiceId}/recordings`, {
-        method: "POST",
-        body: form,
-      });
+      let nextRecordingId = recordingId;
+      if (!nextRecordingId) {
+        const form = new FormData();
+        const extension = manifest.mimeType.includes("mp4") ? "m4a" : manifest.mimeType.includes("ogg") ? "ogg" : "webm";
+        form.append("file", blob, `recording.${extension}`);
+        form.append("duration_seconds", String(Math.max(1, manifest.durationSeconds)));
+        form.append("retain_audio", String(manifest.retainAudio));
+        form.append("metrics_json", JSON.stringify({ volumeFrames: manifest.volumeFrames }));
+        const recording = await apiFetch<Recording>(`/practices/${manifest.practiceId}/recordings`, {
+          method: "POST",
+          body: form,
+        });
+        nextRecordingId = recording.id;
+        setRecordingId(recording.id);
+        const uploadedManifest = { ...manifest, recordingId: recording.id };
+        setManifest(uploadedManifest);
+        await saveManifest(uploadedManifest);
+      }
       setStatusMessage("录音已上传，正在创建分析任务…");
-      const job = await apiFetch<AnalysisJob>(`/recordings/${recording.id}/analysis-jobs`, { method: "POST" });
-      await clearSession(manifest.sessionId);
+      const job = await apiFetch<AnalysisJob>(`/recordings/${nextRecordingId}/analysis-jobs`, { method: "POST" });
       await pollJob(job.id);
     } catch (caught) {
       setPhase("review");
@@ -288,12 +298,22 @@ export default function Home() {
         if (!job.feedback_id) throw new ApiError("FEEDBACK_MISSING", "分析完成但反馈结果不存在。", 500);
         const result = await apiFetch<Feedback>(`/feedback/${job.feedback_id}`);
         setFeedback(result);
-        setStatusMessage("分析完成，以下反馈由本机模型生成。 ");
+        if (manifest) await clearSession(manifest.sessionId);
+        setBlob(null);
+        setManifest(null);
+        setRecordingId(null);
+        setStatusMessage("分析完成，以下反馈由云端模型生成。 ");
         setPhase("done");
         return;
       }
       if (job.status === "failed") {
-        setStatusMessage("");
+        if (manifest && !manifest.retainAudio) {
+          const retryManifest = { ...manifest, recordingId: undefined };
+          setManifest(retryManifest);
+          setRecordingId(null);
+          await saveManifest(retryManifest);
+        }
+        setStatusMessage("分析失败，但这段录音仍保存在本机，可以直接重新提交，无需重新录制。");
         setError(job.error_message ?? "分析没有完成，请重试。 ");
         setPhase("done");
         return;
@@ -301,17 +321,29 @@ export default function Home() {
       setStatusMessage(job.status === "queued" ? "分析任务排队中…" : "正在转写和分析…");
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    setError("分析时间超过 15 分钟，任务仍已保存。请确认模型下载和本地服务状态。 ");
+    setError("分析时间超过 15 分钟，任务和录音仍已保存，可以直接重试。 ");
     setPhase("done");
   }
 
-  function discardLocalRecording() {
-    if (!manifest || !window.confirm("确认删除这段尚未上传的本机录音吗？")) return;
-    void clearSession(manifest.sessionId);
-    setBlob(null);
-    setManifest(null);
-    setAudioUrl("");
-    setPhase("create");
+  async function discardLocalRecording() {
+    if (!manifest || !window.confirm("确认删除这次练习和本机录音吗？")) return;
+    try {
+      if (practice) {
+        await apiFetch(`/practices/${practice.id}?confirm=true`, { method: "DELETE" });
+      }
+      await clearSession(manifest.sessionId);
+      setBlob(null);
+      setManifest(null);
+      setRecordingId(null);
+      setAudioUrl("");
+      setFeedback(null);
+      setError("");
+      setStatusMessage("");
+      setPractice(null);
+      setPhase("create");
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "删除录音失败，请重试。 ");
+    }
   }
 
   return (
@@ -325,7 +357,7 @@ export default function Home() {
             <div className="choice-stack">
               <button className="choice-card" onClick={() => selectRetention("delete")}>
                 <strong>分析后删除原音频</strong>
-                <span>只保留转写与反馈，隐私风险更低</span>
+                <span>云端副本处理后删除；失败时仅在本机临时缓存供重试</span>
               </button>
               <button className="choice-card" onClick={() => selectRetention("keep")}>
                 <strong>保留原音频</strong>
@@ -342,7 +374,7 @@ export default function Home() {
           <span className="brand-mark">声</span>
           <span><strong>表达练习教练</strong><small>把每一遍，说得更清楚</small></span>
         </a>
-        <div className="privacy-pill"><span className="dot" /> 本机练习模式</div>
+        <div className="privacy-pill"><span className="dot" /> 录音由你控制</div>
       </header>
 
       <div className="shell progress-row" aria-label="练习进度">
@@ -441,7 +473,7 @@ export default function Home() {
         </section>
       )}
 
-      {phase === "done" && (!feedback || error) && <section className="shell centered-state"><span className="state-icon">i</span><h1>云端分析未完成</h1><p>{error || statusMessage}</p><div className="boundary-note"><strong>没有生成模拟反馈</strong><span>请根据上方错误检查云端模型与服务；录音和任务状态已按你的保留策略处理。</span></div><button className="secondary-button" onClick={() => { setError(""); setStatusMessage(""); setFeedback(null); setPractice(null); setPhase("create"); }}>再创建一次练习</button></section>}
+      {phase === "done" && (!feedback || error) && <section className="shell centered-state"><span className="state-icon">i</span><h1>云端分析未完成</h1><p>{error || statusMessage}</p><div className="boundary-note"><strong>没有生成模拟反馈</strong><span>{manifest && blob ? "录音仍在本机，可以直接重新分析，无需重新录制。" : "请根据上方错误检查云端模型与服务。"}</span></div>{manifest && blob ? <button className="primary-button" onClick={submitRecording}>重新分析这段录音</button> : <button className="secondary-button" onClick={() => { setError(""); setStatusMessage(""); setFeedback(null); setPractice(null); setPhase("create"); }}>再创建一次练习</button>}{manifest && <button className="text-button danger" onClick={discardLocalRecording}>删除录音并重新开始</button>}</section>}
 
       <footer className="shell footer"><span>阶段 2 · 云端分析闭环</span><span>录音和数据由你控制</span></footer>
     </main>

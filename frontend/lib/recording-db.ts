@@ -6,6 +6,7 @@ const MANIFESTS = "manifests";
 export type RecordingManifest = {
   sessionId: string;
   practiceId: string;
+  recordingId?: string;
   mimeType: string;
   durationSeconds: number;
   retainAudio: boolean;
