@@ -14,6 +14,8 @@ def provider_settings(tmp_path: Path, api_key: str | None = "test-key") -> Setti
     return Settings(
         analysis_provider="aihubmix",
         aihubmix_api_key=api_key,
+        aihubmix_transcription_model="whisper-large-v3-turbo",
+        aihubmix_feedback_model="gpt-5.4-mini",
         data_dir=tmp_path,
     )
 
@@ -68,7 +70,7 @@ async def test_aihubmix_provider_transcribes_and_validates_feedback(tmp_path: Pa
         assert request.headers["authorization"] == "Bearer test-key"
         if request.url.path == "/v1/audio/transcriptions":
             body = await request.aread()
-            assert b'whisper-large-v3' in body
+            assert b'whisper-large-v3-turbo' in body
             return httpx.Response(
                 200,
                 json={
@@ -91,7 +93,7 @@ async def test_aihubmix_provider_transcribes_and_validates_feedback(tmp_path: Pa
             )
         assert request.url.path == "/v1/chat/completions"
         payload = json.loads((await request.aread()).decode())
-        assert payload["model"] == "gpt-4.1-mini"
+        assert payload["model"] == "gpt-5.4-mini"
         assert payload["response_format"]["type"] == "json_schema"
         assert payload["response_format"]["json_schema"]["strict"] is True
         return httpx.Response(200, json=feedback_response())
@@ -117,7 +119,7 @@ async def test_aihubmix_provider_transcribes_and_validates_feedback(tmp_path: Pa
 
     assert requests == ["/v1/audio/transcriptions", "/v1/chat/completions"]
     assert result.provider == "aihubmix"
-    assert result.model == "whisper-large-v3 + gpt-4.1-mini"
+    assert result.model == "whisper-large-v3-turbo + gpt-5.4-mini"
     assert result.transcript[0].confidence == 0.905
     assert result.feedback.completion["duration_seconds"] == 12
     assert result.feedback.improvements[0].evidence is not None

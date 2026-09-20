@@ -2,7 +2,7 @@
 
 一个移动端优先的 Web/PWA 表达练习产品。用户设定真实场景后录音，卡顿时主动索取少量结构或关键词提示，结束后获得可追溯到原话的总结与建议。
 
-当前处于阶段 2 的 AIHubMix 真实分析验收期：本地 Whisper 与 Qwen 模型已停用并删除，改为 AIHubMix 云端 API。默认由 `whisper-large-v3` 转写普通话，`gpt-4.1-mini` 生成严格结构化反馈；配置 Key 前不会发起调用或产生费用。
+当前处于阶段 2 的 AIHubMix 真实分析验收期：本地 Whisper 与 Qwen 模型已停用并删除，改为 AIHubMix 云端 API。默认由 `whisper-large-v3-turbo` 转写普通话，`gpt-5.4-mini` 生成严格结构化反馈；配置 Key 前不会发起调用或产生费用。
 
 ## 当前已实现
 

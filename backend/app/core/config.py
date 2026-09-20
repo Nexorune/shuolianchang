@@ -25,8 +25,8 @@ class Settings(BaseSettings):
     analysis_provider: str = "aihubmix"
     aihubmix_api_key: SecretStr | None = None
     aihubmix_base_url: str = "https://aihubmix.com/v1"
-    aihubmix_transcription_model: str = "whisper-large-v3"
-    aihubmix_feedback_model: str = "gpt-4.1-mini"
+    aihubmix_transcription_model: str = "whisper-large-v3-turbo"
+    aihubmix_feedback_model: str = "gpt-5.4-mini"
     aihubmix_max_audio_bytes: int = 25 * 1024 * 1024
     analysis_timeout_seconds: int = Field(default=900, ge=30, le=1800)
     feedback_max_tokens: int = Field(default=1400, ge=400, le=3000)
