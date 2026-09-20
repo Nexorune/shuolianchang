@@ -9,8 +9,8 @@ from app.core.config import Settings
 from app.core.database import SessionLocal
 from app.models import AnalysisJob, Feedback, Recording
 from app.services.providers.base import AnalysisProvider, ProviderError
+from app.services.providers.aihubmix import AihubmixAnalysisProvider
 from app.services.providers.disabled import DisabledAnalysisProvider
-from app.services.providers.local_mlx import LocalMlxAnalysisProvider
 from app.services.storage import delete_recording
 
 
@@ -21,8 +21,8 @@ def utc_now() -> datetime:
 def get_provider(settings: Settings) -> AnalysisProvider:
     if settings.analysis_provider == "disabled":
         return DisabledAnalysisProvider()
-    if settings.analysis_provider == "local_mlx":
-        return LocalMlxAnalysisProvider(settings)
+    if settings.analysis_provider == "aihubmix":
+        return AihubmixAnalysisProvider(settings)
     return DisabledAnalysisProvider()
 
 

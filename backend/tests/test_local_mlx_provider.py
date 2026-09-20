@@ -3,7 +3,7 @@ import json
 import pytest
 
 from app.schemas.domain import Evidence, FeedbackItem, FeedbackPayload, TranscriptSegment
-from app.services.providers.local_mlx import (
+from app.services.providers.quality import (
     extract_json_object,
     transcript_metrics,
     validate_feedback_evidence,

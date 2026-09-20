@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,10 +21,12 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
-    analysis_provider: str = "disabled"
-    whisper_model: str = "mlx-community/whisper-small-mlx"
-    feedback_model: str = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
-    model_cache_dir: Path = PROJECT_ROOT / "data" / "models"
+    analysis_provider: str = "aihubmix"
+    aihubmix_api_key: SecretStr | None = None
+    aihubmix_base_url: str = "https://aihubmix.com/v1"
+    aihubmix_transcription_model: str = "whisper-large-v3"
+    aihubmix_feedback_model: str = "gpt-4.1-mini"
+    aihubmix_max_audio_bytes: int = 25 * 1024 * 1024
     analysis_timeout_seconds: int = Field(default=900, ge=30, le=1800)
     feedback_max_tokens: int = Field(default=1400, ge=400, le=3000)
     max_upload_bytes: int = 100 * 1024 * 1024
@@ -41,13 +43,6 @@ class Settings(BaseSettings):
     def resolve_data_dir(cls, value: object) -> Path:
         path = Path(str(value)).expanduser()
         return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
-
-    @field_validator("model_cache_dir", mode="before")
-    @classmethod
-    def resolve_model_cache_dir(cls, value: object) -> Path:
-        path = Path(str(value)).expanduser()
-        return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
-
 
 @lru_cache
 def get_settings() -> Settings:
