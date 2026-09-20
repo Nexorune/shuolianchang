@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
-    analysis_provider: str = "local_mlx"
+    analysis_provider: str = "disabled"
     whisper_model: str = "mlx-community/whisper-small-mlx"
     feedback_model: str = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
     model_cache_dir: Path = PROJECT_ROOT / "data" / "models"
