@@ -25,6 +25,13 @@ PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "feedback_v1.md"
 logger = logging.getLogger(__name__)
 
 
+class FeedbackValidationFailure(Exception):
+    def __init__(self, stage: str, fields: tuple[str, ...] = ()) -> None:
+        super().__init__(stage)
+        self.stage = stage
+        self.fields = fields
+
+
 def feedback_json_schema() -> dict[str, Any]:
     evidence = {
         "type": "object",
@@ -274,13 +281,6 @@ class AihubmixAnalysisProvider(AnalysisProvider):
         ]
         last_error: Exception | None = None
         for attempt in range(2):
-            if attempt:
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": "上次输出未通过应用校验，请只根据原始输入修正后返回符合 schema 的 JSON。",
-                    }
-                )
             started_at = time.perf_counter()
             response = await client.post(
                 "/chat/completions",
@@ -319,17 +319,31 @@ class AihubmixAnalysisProvider(AnalysisProvider):
             choice = (payload.get("choices") or [{}])[0]
             raw = str((choice.get("message") or {}).get("content") or "")
             try:
-                feedback = FeedbackPayload.model_validate(extract_json_object(raw))
-                feedback.completion["duration_seconds"] = metrics["duration_seconds"]
-                feedback.completion["target_duration_seconds"] = context.get(
-                    "target_duration_seconds"
+                feedback = self._validate_feedback(
+                    raw,
+                    transcript,
+                    input_payload,
+                    duration_seconds=metrics["duration_seconds"],
+                    target_duration_seconds=context.get("target_duration_seconds"),
                 )
-                validate_feedback_evidence(feedback, transcript)
-                validate_no_new_numbers(feedback, input_payload)
                 return feedback
-            except (ValueError, json.JSONDecodeError, ValidationError) as exc:
+            except FeedbackValidationFailure as exc:
                 last_error = exc
+                logger.warning(
+                    "AIHubMix feedback validation failed validation_stage=%s fields=%s attempt=%d finish_reason=%s",
+                    exc.stage,
+                    ",".join(exc.fields) or "-",
+                    attempt + 1,
+                    choice.get("finish_reason") or "unknown",
+                )
                 messages.append({"role": "assistant", "content": raw})
+                if attempt == 0:
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": self._validation_retry_instruction(exc),
+                        }
+                    )
                 if choice.get("finish_reason") == "length":
                     break
                 await asyncio.sleep(0)
@@ -337,6 +351,71 @@ class AihubmixAnalysisProvider(AnalysisProvider):
             "INVALID_MODEL_OUTPUT",
             "云端模型返回的反馈未通过校验，请重新提交。",
         ) from last_error
+
+    @staticmethod
+    def _validate_feedback(
+        raw: str,
+        transcript: list[TranscriptSegment],
+        input_payload: dict[str, Any],
+        duration_seconds: float,
+        target_duration_seconds: int | None,
+    ) -> FeedbackPayload:
+        try:
+            parsed = extract_json_object(raw)
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise FeedbackValidationFailure("json") from exc
+
+        try:
+            feedback = FeedbackPayload.model_validate(parsed)
+        except ValidationError as exc:
+            fields = tuple(
+                sorted(
+                    {
+                        ".".join(str(part) for part in error["loc"])
+                        for error in exc.errors(include_input=False)
+                    }
+                )
+            )
+            raise FeedbackValidationFailure("schema", fields) from exc
+
+        feedback.completion["duration_seconds"] = duration_seconds
+        feedback.completion["target_duration_seconds"] = target_duration_seconds
+
+        try:
+            validate_feedback_evidence(feedback, transcript)
+        except ValueError as exc:
+            raise FeedbackValidationFailure("evidence") from exc
+
+        try:
+            validate_no_new_numbers(feedback, input_payload)
+        except ValueError as exc:
+            raise FeedbackValidationFailure("numbers") from exc
+
+        return feedback
+
+    @staticmethod
+    def _validation_retry_instruction(error: FeedbackValidationFailure) -> str:
+        if error.stage == "numbers":
+            return (
+                "上次输出在数字真实性校验中失败。请删除 summary、strengths、"
+                "improvements 的 title/detail、dimensions.note 和 completion 等描述性字段中"
+                "所有原始输入没有出现的数字；不得新造日期、金额、比例、天数或业务数据。"
+                "练习动作数字只能放在 action 或 next_practice，并明确作为练习约束。"
+                "请只返回修正后的完整 JSON。"
+            )
+        if error.stage == "evidence":
+            return (
+                "上次输出的证据未通过校验。每条 improvement 都必须有 action 和 evidence，"
+                "evidence.quote 必须逐字复制转写中的连续原文，不得改写。"
+                "请只返回修正后的完整 JSON。"
+            )
+        if error.stage == "schema":
+            fields = "、".join(error.fields) or "未知字段"
+            return (
+                f"上次输出不符合 JSON Schema，问题字段为：{fields}。"
+                "请严格按既定 schema 修正，并只返回完整 JSON。"
+            )
+        return "上次输出不是有效 JSON。请严格按既定 schema 只返回一个完整 JSON 对象。"
 
     @staticmethod
     def _http_error(status_code: int) -> ProviderError:

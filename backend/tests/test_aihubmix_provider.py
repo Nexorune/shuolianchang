@@ -1,4 +1,5 @@
 import json
+import logging
 from pathlib import Path
 
 import httpx
@@ -149,6 +150,102 @@ async def test_aihubmix_provider_maps_auth_errors(tmp_path: Path) -> None:
     assert "secret upstream detail" not in error.value.message
 
 
+@pytest.mark.asyncio
+async def test_aihubmix_provider_logs_safe_validation_stage(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    invalid_feedback = feedback_response()
+    content = json.loads(invalid_feedback["choices"][0]["message"]["content"])
+    content["improvements"][0]["evidence"]["quote"] = "不应出现在日志里的模型原文"
+    invalid_feedback["choices"][0]["message"]["content"] = json.dumps(
+        content, ensure_ascii=False
+    )
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/audio/transcriptions":
+            return httpx.Response(
+                200,
+                json={
+                    "segments": [
+                        {"start": 0, "end": 4, "text": "项目目前按计划推进"},
+                        {"start": 4, "end": 8, "text": "但是存在风险"},
+                    ]
+                },
+            )
+        return httpx.Response(200, json=invalid_feedback)
+
+    audio_path = tmp_path / "recording.webm"
+    audio_path.write_bytes(b"audio")
+    provider = AihubmixAnalysisProvider(
+        provider_settings(tmp_path),
+        transport=httpx.MockTransport(handler),
+    )
+
+    with caplog.at_level(logging.WARNING), pytest.raises(ProviderError) as error:
+        await provider.analyze(
+            audio_path,
+            {
+                "target_duration_seconds": 60,
+                "recording_duration_seconds": 8,
+            },
+        )
+
+    assert error.value.code == "INVALID_MODEL_OUTPUT"
+    assert "validation_stage=evidence" in caplog.text
+    assert "attempt=1" in caplog.text
+    assert "attempt=2" in caplog.text
+    assert "不应出现在日志里的模型原文" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_aihubmix_provider_repairs_unsupported_numbers_on_retry(tmp_path: Path) -> None:
+    invalid_feedback = feedback_response()
+    invalid_content = json.loads(invalid_feedback["choices"][0]["message"]["content"])
+    invalid_content["improvements"][0]["detail"] = "风险影响可以拆成3个方面。"
+    invalid_feedback["choices"][0]["message"]["content"] = json.dumps(
+        invalid_content, ensure_ascii=False
+    )
+    chat_attempts = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal chat_attempts
+        if request.url.path == "/v1/audio/transcriptions":
+            return httpx.Response(
+                200,
+                json={
+                    "segments": [
+                        {"start": 0, "end": 4, "text": "项目目前按计划推进"},
+                        {"start": 4, "end": 8, "text": "但是存在风险"},
+                    ]
+                },
+            )
+
+        chat_attempts += 1
+        payload = json.loads((await request.aread()).decode())
+        if chat_attempts == 1:
+            return httpx.Response(200, json=invalid_feedback)
+        assert "描述性字段" in payload["messages"][-1]["content"]
+        return httpx.Response(200, json=feedback_response())
+
+    audio_path = tmp_path / "recording.webm"
+    audio_path.write_bytes(b"audio")
+    provider = AihubmixAnalysisProvider(
+        provider_settings(tmp_path),
+        transport=httpx.MockTransport(handler),
+    )
+
+    result = await provider.analyze(
+        audio_path,
+        {
+            "target_duration_seconds": 60,
+            "recording_duration_seconds": 8,
+        },
+    )
+
+    assert chat_attempts == 2
+    assert result.feedback.completion["duration_seconds"] == 8
+
+
 def test_feedback_schema_is_strict_for_every_object() -> None:
     schema = feedback_json_schema()
     assert schema["additionalProperties"] is False
@@ -157,4 +254,3 @@ def test_feedback_schema_is_strict_for_every_object() -> None:
     assert item["additionalProperties"] is False
     evidence = item["properties"]["evidence"]["anyOf"][0]
     assert evidence["additionalProperties"] is False
-
