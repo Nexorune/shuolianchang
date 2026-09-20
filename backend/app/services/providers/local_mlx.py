@@ -5,6 +5,7 @@ import re
 import subprocess
 import threading
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +66,10 @@ def validate_feedback_evidence(feedback: FeedbackPayload, transcript: list[Trans
 
 
 def validate_no_new_numbers(feedback: FeedbackPayload, source_payload: dict[str, Any]) -> None:
-    allowed = set(NUMBER_PATTERN.findall(json.dumps(source_payload, ensure_ascii=False)))
+    allowed = {
+        Decimal(number)
+        for number in NUMBER_PATTERN.findall(json.dumps(source_payload, ensure_ascii=False))
+    }
     strict_text_fields = [feedback.summary]
     instruction_text_fields = [feedback.next_practice]
     for item in [*feedback.strengths, *feedback.improvements]:
@@ -82,11 +86,11 @@ def validate_no_new_numbers(feedback: FeedbackPayload, source_payload: dict[str,
         match.group()
         for text in strict_text_fields
         for match in NUMBER_PATTERN.finditer(text)
-        if match.group() not in allowed
+        if Decimal(match.group()) not in allowed
     }
     for text in instruction_text_fields:
         for match in NUMBER_PATTERN.finditer(text):
-            if match.group() in allowed:
+            if Decimal(match.group()) in allowed:
                 continue
             if PRACTICE_CONSTRAINT_SUFFIX.match(text[match.end() :]):
                 continue

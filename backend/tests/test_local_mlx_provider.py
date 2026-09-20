@@ -94,3 +94,36 @@ def test_feedback_allows_new_practice_constraint_numbers() -> None:
         feedback,
         {"transcript": "表达观点", "target_duration_seconds": 60},
     )
+
+
+def test_feedback_treats_integer_and_decimal_timestamps_as_the_same_number() -> None:
+    feedback = FeedbackPayload(
+        summary="完成了自我介绍。",
+        completion={},
+        strengths=[
+            FeedbackItem(
+                title="经历清楚",
+                detail="在35秒说明了相关经历。",
+                evidence=Evidence(start_seconds=35, quote="相关经历"),
+            )
+        ],
+        improvements=[
+            FeedbackItem(
+                title="补充目标",
+                detail="结尾可以更明确。",
+                action="下一遍补充合作目标。",
+                evidence=Evidence(start_seconds=75, quote="希望合作"),
+            )
+        ],
+        next_practice="重新完成自我介绍。",
+        dimensions=[],
+    )
+    validate_no_new_numbers(
+        feedback,
+        {
+            "transcript": [
+                {"start_seconds": 35.0, "text": "相关经历"},
+                {"start_seconds": 75.0, "text": "希望合作"},
+            ]
+        },
+    )
