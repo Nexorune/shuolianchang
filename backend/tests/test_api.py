@@ -4,6 +4,8 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
+from app.core.database import SessionLocal
+from app.models import AnalysisJob, Feedback
 
 
 def create_practice(client: TestClient, headers: dict[str, str], payload: dict[str, object]) -> dict[str, object]:
@@ -77,6 +79,8 @@ def test_assist_is_limited_and_persisted(
     assert data["structure_question"]
     assert 1 <= len(data["keywords"]) <= 3
     assert all(len(item) <= 12 for item in data["keywords"])
+    assert data["example_sentence"]
+    assert "[" in data["example_sentence"]
 
 
 def test_upload_rejects_mismatched_file_type(
@@ -91,6 +95,54 @@ def test_upload_rejects_mismatched_file_type(
     )
     assert response.status_code == 415
     assert response.json()["error"]["code"] == "AUDIO_TYPE_MISMATCH"
+
+
+def test_retained_audio_can_be_replayed_only_by_its_owner(
+    client: TestClient,
+    headers: dict[str, str],
+    practice_payload: dict[str, object],
+    webm_bytes: bytes,
+) -> None:
+    practice = create_practice(client, headers, practice_payload)
+    recording = client.post(
+        f"/api/v1/practices/{practice['id']}/recordings",
+        headers=headers,
+        files={"file": ("recording.webm", webm_bytes, "audio/webm")},
+        data={"duration_seconds": "12", "retain_audio": "true", "metrics_json": "{}"},
+    ).json()
+
+    replay = client.get(f"/api/v1/recordings/{recording['id']}/audio", headers=headers)
+    assert replay.status_code == 200
+    assert replay.content == webm_bytes
+    assert replay.headers["content-type"].startswith("audio/webm")
+    assert replay.headers["cache-control"] == "private, no-store"
+
+    stranger = client.get(
+        f"/api/v1/recordings/{recording['id']}/audio",
+        headers={"X-Client-Id": str(uuid4())},
+    )
+    assert stranger.status_code == 404
+    assert stranger.json()["error"]["code"] == "RECORDING_NOT_FOUND"
+
+
+def test_non_retained_audio_is_not_available_after_analysis(
+    client: TestClient,
+    headers: dict[str, str],
+    practice_payload: dict[str, object],
+    webm_bytes: bytes,
+) -> None:
+    practice = create_practice(client, headers, practice_payload)
+    recording = client.post(
+        f"/api/v1/practices/{practice['id']}/recordings",
+        headers=headers,
+        files={"file": ("recording.webm", webm_bytes, "audio/webm")},
+        data={"duration_seconds": "12", "retain_audio": "false", "metrics_json": "{}"},
+    ).json()
+    client.post(f"/api/v1/recordings/{recording['id']}/analysis-jobs", headers=headers)
+
+    replay = client.get(f"/api/v1/recordings/{recording['id']}/audio", headers=headers)
+    assert replay.status_code == 404
+    assert replay.json()["error"]["code"] == "AUDIO_NOT_RETAINED"
 
 
 def test_failed_analysis_purges_non_retained_audio_and_allows_reupload(
@@ -138,6 +190,92 @@ def test_failed_analysis_purges_non_retained_audio_and_allows_reupload(
     )
     assert retry.status_code == 201
     assert retry.json()["id"] != recording["id"]
+
+
+def test_analysis_submission_reuses_completed_job(
+    client: TestClient,
+    headers: dict[str, str],
+    practice_payload: dict[str, object],
+    webm_bytes: bytes,
+) -> None:
+    practice = create_practice(client, headers, practice_payload)
+    recording = client.post(
+        f"/api/v1/practices/{practice['id']}/recordings",
+        headers=headers,
+        files={"file": ("recording.webm", webm_bytes, "audio/webm")},
+        data={"duration_seconds": "12", "retain_audio": "true", "metrics_json": "{}"},
+    ).json()
+    with SessionLocal() as session:
+        completed = AnalysisJob(
+            recording_id=recording["id"],
+            provider="aihubmix",
+            status="completed",
+        )
+        session.add(completed)
+        session.flush()
+        feedback = Feedback(
+            analysis_job_id=completed.id,
+            transcript=[],
+            content={},
+            provider="aihubmix",
+            model="test-model",
+            prompt_version="feedback_v2",
+        )
+        session.add(feedback)
+        session.commit()
+        completed_id = completed.id
+        feedback_id = feedback.id
+
+    response = client.post(
+        f"/api/v1/recordings/{recording['id']}/analysis-jobs",
+        headers=headers,
+    )
+    assert response.status_code == 202
+    assert response.json()["id"] == completed_id
+    assert response.json()["feedback_id"] == feedback_id
+
+
+def test_latest_report_can_be_reopened_only_by_its_device(
+    client: TestClient,
+    headers: dict[str, str],
+    practice_payload: dict[str, object],
+    webm_bytes: bytes,
+) -> None:
+    missing = client.get("/api/v1/feedback/latest", headers=headers)
+    assert missing.status_code == 404
+
+    practice = create_practice(client, headers, practice_payload)
+    recording = client.post(
+        f"/api/v1/practices/{practice['id']}/recordings",
+        headers=headers,
+        files={"file": ("recording.webm", webm_bytes, "audio/webm")},
+        data={"duration_seconds": "12", "retain_audio": "true", "metrics_json": "{}"},
+    ).json()
+    with SessionLocal() as session:
+        completed = AnalysisJob(recording_id=recording["id"], provider="aihubmix", status="completed")
+        session.add(completed)
+        session.flush()
+        feedback = Feedback(
+            analysis_job_id=completed.id,
+            transcript=[],
+            content={},
+            provider="aihubmix",
+            model="test-model",
+            prompt_version="feedback_v2",
+        )
+        session.add(feedback)
+        session.commit()
+        feedback_id = feedback.id
+
+    response = client.get("/api/v1/feedback/latest", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["feedback_id"] == feedback_id
+    assert response.json()["practice_id"] == practice["id"]
+    assert response.json()["duration_seconds"] == 12
+
+    other_headers = {"X-Client-Id": str(uuid4())}
+    hidden = client.get("/api/v1/feedback/latest", headers=other_headers)
+    assert hidden.status_code == 404
 
 
 def test_delete_requires_confirmation_and_removes_audio(

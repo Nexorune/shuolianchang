@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 
@@ -17,6 +18,7 @@ from app.schemas.domain import (
     FeedbackPayload,
     FeedbackResponse,
     HealthResponse,
+    LatestReportResponse,
     PracticeCreate,
     PracticeResponse,
     RecordingResponse,
@@ -107,7 +109,7 @@ def request_assist(
     practice = owned_practice(session, practice_id, owner_id)
     if practice.assist_mode == "none":
         raise AppError("ASSIST_DISABLED", "本次练习未开启提示。", 409)
-    question, keywords = build_assist(
+    question, keywords, example = build_assist(
         practice.scenario_type,
         payload.elapsed_seconds,
         practice.target_duration_seconds,
@@ -126,6 +128,7 @@ def request_assist(
         event_id=event.id,
         structure_question=question if practice.assist_mode in {"structure", "both"} else None,
         keywords=keywords if practice.assist_mode in {"keywords", "both"} else [],
+        example_sentence=example if practice.assist_mode in {"structure", "both"} else None,
     )
 
 
@@ -197,6 +200,14 @@ def create_analysis_job(
     )
     if active:
         return job_response(active)
+    completed = session.scalar(
+        select(AnalysisJob)
+        .options(selectinload(AnalysisJob.feedback))
+        .where(AnalysisJob.recording_id == recording.id, AnalysisJob.status == "completed")
+        .order_by(AnalysisJob.created_at.desc())
+    )
+    if completed:
+        return job_response(completed)
     if not recording.relative_path:
         raise AppError("AUDIO_MISSING", "录音文件已删除，无法重新分析。", 409)
     job = AnalysisJob(recording_id=recording.id, provider=settings.analysis_provider, status="queued")
@@ -205,6 +216,27 @@ def create_analysis_job(
     session.refresh(job)
     background_tasks.add_task(run_analysis_job, job.id, settings)
     return job_response(job)
+
+
+@router.get("/recordings/{recording_id}/audio")
+def get_recording_audio(
+    recording_id: str,
+    owner_id: str = Depends(require_client_id),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> FileResponse:
+    recording = owned_recording(session, recording_id, owner_id)
+    if not recording.retain_audio or not recording.relative_path:
+        raise AppError("AUDIO_NOT_RETAINED", "这段录音未保留，无法再次回放。", 404)
+    recordings_dir = (settings.data_dir / "recordings").resolve()
+    audio_path = (recordings_dir / recording.relative_path).resolve()
+    if audio_path.parent != recordings_dir or not audio_path.is_file():
+        raise AppError("AUDIO_MISSING", "保留的录音文件暂时无法读取。", 404)
+    return FileResponse(
+        audio_path,
+        media_type=recording.mime_type,
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.get("/analysis-jobs/{job_id}", response_model=AnalysisJobResponse)
@@ -223,6 +255,29 @@ def get_analysis_job(
     if job is None:
         raise AppError("ANALYSIS_JOB_NOT_FOUND", "分析任务不存在或不属于当前设备。", 404)
     return job_response(job)
+
+
+@router.get("/feedback/latest", response_model=LatestReportResponse)
+def get_latest_report(
+    owner_id: str = Depends(require_client_id),
+    session: Session = Depends(get_db),
+) -> LatestReportResponse:
+    latest = session.execute(
+        select(Feedback.id, Practice.id, Recording.duration_seconds)
+        .join(Feedback.job)
+        .join(AnalysisJob.recording)
+        .join(Recording.practice)
+        .where(Practice.owner_id == owner_id, AnalysisJob.status == "completed")
+        .order_by(Feedback.created_at.desc(), Feedback.id.desc())
+        .limit(1)
+    ).first()
+    if latest is None:
+        raise AppError("REPORT_NOT_FOUND", "当前设备还没有已完成的练习报告。", 404)
+    return LatestReportResponse(
+        feedback_id=latest[0],
+        practice_id=latest[1],
+        duration_seconds=latest[2],
+    )
 
 
 @router.get("/feedback/{feedback_id}", response_model=FeedbackResponse)

@@ -15,6 +15,7 @@ export type Assist = {
   event_id: string;
   structure_question: string | null;
   keywords: string[];
+  example_sentence: string | null;
 };
 
 export type Recording = {
@@ -73,6 +74,12 @@ export type Feedback = {
   created_at: string;
 };
 
+export type LatestReport = {
+  feedback_id: string;
+  practice_id: string;
+  duration_seconds: number;
+};
+
 type ErrorPayload = { error?: { code?: string; message?: string } };
 
 export class ApiError extends Error {
@@ -97,7 +104,7 @@ export function getClientId(): string {
   return next;
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set("X-Client-Id", getClientId());
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
@@ -115,6 +122,15 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
       response.status,
     );
   }
+  return response;
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiRequest(path, init);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
+}
+
+export async function apiFetchBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  return (await apiRequest(path, init)).blob();
 }

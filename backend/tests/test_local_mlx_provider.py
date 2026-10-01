@@ -5,6 +5,7 @@ import pytest
 from app.schemas.domain import Evidence, FeedbackItem, FeedbackPayload, TranscriptSegment
 from app.services.providers.quality import (
     extract_json_object,
+    normalize_and_snap_evidence,
     transcript_metrics,
     validate_feedback_evidence,
     validate_no_new_numbers,
@@ -52,6 +53,25 @@ def test_feedback_evidence_must_quote_transcript() -> None:
     )
     with pytest.raises(ValueError, match="exact transcript quote"):
         validate_feedback_evidence(feedback, transcript)
+
+
+def test_feedback_evidence_can_snap_punctuation_to_exact_transcript() -> None:
+    transcript = [
+        TranscriptSegment(
+            start_seconds=0,
+            end_seconds=3,
+            text="项目目前按计划推进，但是存在风险。",
+        )
+    ]
+    assert normalize_and_snap_evidence(
+        "项目目前按计划推进, 但是存在风险",
+        transcript,
+    ) == "项目目前按计划推进，但是存在风险"
+
+
+def test_feedback_evidence_does_not_snap_a_paraphrase() -> None:
+    transcript = [TranscriptSegment(start_seconds=0, end_seconds=2, text="项目存在延期风险。")]
+    assert normalize_and_snap_evidence("项目一定会延期", transcript) is None
 
 
 def test_feedback_cannot_introduce_business_numbers() -> None:

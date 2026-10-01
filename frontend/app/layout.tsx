@@ -2,14 +2,14 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "表达练习教练",
-  description: "用一遍真实表达，换一组可执行建议。",
+  title: "说练场",
+  description: "练一遍，下一遍更清楚。用证据化反馈提升表达能力。",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#f7f2e8",
+  themeColor: "#f6f7fb",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

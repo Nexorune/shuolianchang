@@ -12,6 +12,7 @@ NUMBER_PATTERN = re.compile(r"\d+(?:\.\d+)?")
 PRACTICE_CONSTRAINT_SUFFIX = re.compile(
     r"^\s*(?:[-–—~～至到]\s*\d+(?:\.\d+)?\s*)?(?:秒|分钟|遍|次|句|条|点|部分|段)"
 )
+EVIDENCE_CHARACTER = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
 
 
 def extract_json_object(raw: str) -> dict[str, Any]:
@@ -45,14 +46,46 @@ def transcript_metrics(segments: list[TranscriptSegment], duration_seconds: floa
     }
 
 
+def normalize_and_snap_evidence(
+    quote: str,
+    transcript: list[TranscriptSegment],
+) -> str | None:
+    """Return the exact transcript span when only punctuation or spacing differs."""
+    full_text = "".join(segment.text for segment in transcript)
+    normalized_quote = "".join(
+        character.lower() for character in quote if EVIDENCE_CHARACTER.fullmatch(character)
+    )
+    if not normalized_quote:
+        return None
+
+    normalized_source: list[str] = []
+    source_indexes: list[int] = []
+    for index, character in enumerate(full_text):
+        if EVIDENCE_CHARACTER.fullmatch(character):
+            normalized_source.append(character.lower())
+            source_indexes.append(index)
+
+    start = "".join(normalized_source).find(normalized_quote)
+    if start < 0:
+        return None
+    end = start + len(normalized_quote) - 1
+    return full_text[source_indexes[start] : source_indexes[end] + 1]
+
+
 def validate_feedback_evidence(feedback: FeedbackPayload, transcript: list[TranscriptSegment]) -> None:
     full_text = "".join(segment.text for segment in transcript)
     for item in feedback.improvements:
         if not item.action or not item.evidence or not item.evidence.quote:
             raise ValueError("every improvement requires an action and transcript evidence")
     for item in [*feedback.strengths, *feedback.improvements]:
-        if item.evidence and item.evidence.quote and item.evidence.quote not in full_text:
+        if not item.evidence or not item.evidence.quote:
+            continue
+        if item.evidence.quote in full_text:
+            continue
+        snapped = normalize_and_snap_evidence(item.evidence.quote, transcript)
+        if snapped is None:
             raise ValueError("feedback evidence must be an exact transcript quote")
+        item.evidence.quote = snapped
 
 
 def validate_no_new_numbers(feedback: FeedbackPayload, source_payload: dict[str, Any]) -> None:
@@ -87,4 +120,3 @@ def validate_no_new_numbers(feedback: FeedbackPayload, source_payload: dict[str,
             invented.add(match.group())
     if invented:
         raise ValueError(f"feedback introduced unsupported numbers: {sorted(invented)}")
-

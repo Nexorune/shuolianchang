@@ -60,6 +60,7 @@ class AssistResponse(BaseModel):
     event_id: str
     structure_question: str | None
     keywords: list[str] = Field(max_length=3)
+    example_sentence: str | None = Field(default=None, max_length=200)
 
 
 class RecordingResponse(BaseModel):
@@ -132,6 +133,12 @@ class FeedbackResponse(BaseModel):
     model: str
     prompt_version: str
     created_at: datetime
+
+
+class LatestReportResponse(BaseModel):
+    feedback_id: str
+    practice_id: str
+    duration_seconds: float
 
 
 class HealthResponse(BaseModel):

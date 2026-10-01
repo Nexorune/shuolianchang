@@ -14,3 +14,4 @@ node_modules/
 data/
 .vefaas/
 .DS_Store
+.local-runtime/

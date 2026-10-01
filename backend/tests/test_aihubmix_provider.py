@@ -6,7 +6,11 @@ import httpx
 import pytest
 
 from app.core.config import Settings
-from app.services.providers.aihubmix import AihubmixAnalysisProvider, feedback_json_schema
+from app.services.providers.aihubmix import (
+    PROMPT_PATH,
+    AihubmixAnalysisProvider,
+    feedback_json_schema,
+)
 from app.services.providers.base import ProviderError
 
 
@@ -59,6 +63,13 @@ def feedback_response() -> dict[str, object]:
             }
         ]
     }
+
+
+def test_feedback_prompt_has_no_fake_numeric_examples() -> None:
+    prompt = PROMPT_PATH.read_text(encoding="utf-8")
+    assert '"duration_seconds": 60' not in prompt
+    assert "12.5" not in prompt
+    assert "00:42" not in prompt
 
 
 @pytest.mark.asyncio

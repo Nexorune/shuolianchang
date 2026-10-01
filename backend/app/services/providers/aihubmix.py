@@ -21,7 +21,7 @@ from app.services.providers.quality import (
 )
 
 
-PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "feedback_v1.md"
+PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "feedback_v2.md"
 logger = logging.getLogger(__name__)
 
 
@@ -177,6 +177,7 @@ class AihubmixAnalysisProvider(AnalysisProvider):
                 f"{self.settings.aihubmix_transcription_model} + "
                 f"{self.settings.aihubmix_feedback_model}"
             ),
+            prompt_version="feedback_v2",
         )
 
     async def _transcribe(
